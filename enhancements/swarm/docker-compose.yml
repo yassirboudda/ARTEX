@@ -1,0 +1,139 @@
+name: swarm
+
+# ---------------------------------------------------------------------------
+# Networks
+#   busnet : INTERNAL (no internet). Control plane: redis, router, guardrail,
+#            soc, and every worker. Workers are on this net ONLY, so they have
+#            no direct route to the internet — their one way out is the guardrail.
+#   egress : normal bridge (has internet). Only the guardrail (and, on an edge
+#            node, the redis relay) sit here.
+# ---------------------------------------------------------------------------
+networks:
+  busnet:
+    internal: true
+  egress:
+    driver: bridge
+
+# Hardening applied to every swarm container ("Nemo Claw" isolation):
+x-hardened: &hardened
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  restart: unless-stopped
+  tmpfs:
+    - /tmp
+
+x-env: &env
+  REDIS_HOST: ${REDIS_HOST:-redis}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+  NODE_NAME: ${NODE_NAME:-node}
+  ARENA_SCOPE: ${ARENA_SCOPE:-ip.decodo.com,api.ipify.org}
+  MASTER_BANK_HOSTS: ${MASTER_BANK_HOSTS:-}
+  READONLY_HOSTS: ${READONLY_HOSTS:-}
+  PENTEST_READONLY: ${PENTEST_READONLY:-0}
+  SWARM_PROXIES: ${SWARM_PROXIES:-}
+  REVIEWER_MODEL: ${REVIEWER_MODEL:-deepseek-v4.1-pro}
+  REVIEWER_ENDPOINT: ${REVIEWER_ENDPOINT:-}
+  REVIEWER_API_KEY: ${REVIEWER_API_KEY:-}
+  REVIEWER_BUDGET_USD: ${REVIEWER_BUDGET_USD:-2}
+  WORKER_MODEL: ${WORKER_MODEL:-selfhosted-mock}
+
+services:
+  # --- shared bus: runs on the HUB node (node-1) ---------------------------
+  redis:
+    image: redis:7-alpine
+    # Run directly as the image's redis uid (999) so the entrypoint never needs
+    # SETUID/SETGID — that lets us keep cap_drop ALL without a crash loop.
+    user: "999:999"
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --dir
+      - /tmp
+      - --maxmemory
+      - 1gb
+      - --maxmemory-policy
+      - allkeys-lru
+    # Published on the node's PRIVATE ip so the edge node can share the bus over
+    # the VPC (firewalled to the two swarm nodes only). Defaults to localhost.
+    # Needs a non-internal network (egress) for the host-port publish to bind;
+    # access is still gated by requirepass + the host nft swarm-subnet allowlist.
+    ports:
+      - "${BUS_BIND:-127.0.0.1}:6379:6379"
+    networks: [busnet, egress]
+    profiles: ["hub"]
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
+  # --- edge node (node-2) reaches the hub's redis through this relay --------
+  redisrelay:
+    image: alpine/socat
+    command: ["TCP-LISTEN:6379,fork,reuseaddr", "TCP:${HUB_PRIVATE_IP:-10.48.0.55}:6379"]
+    networks: [busnet, egress]
+    profiles: ["edge"]
+    restart: unless-stopped
+
+  router:
+    build: .
+    command: ["python", "-m", "swarmkit.router"]
+    environment: *env
+    # busnet (talk to the swarm) + egress (reach the model provider API, e.g.
+    # DeepSeek). The router is the ONLY place model calls leave from; workers stay
+    # on busnet-only (no direct internet), so this does not widen their blast radius.
+    networks: [busnet, egress]
+    <<: *hardened
+
+  guardrail:
+    build: .
+    command: ["python", "-m", "swarmkit.guardrail"]
+    environment: *env
+    networks: [busnet, egress]
+    <<: *hardened
+
+  soc:
+    build: .
+    command: ["python", "-m", "swarmkit.soc"]
+    environment: *env
+    networks: [busnet]
+    <<: *hardened
+
+  worker:
+    build: .
+    command: ["python", "-m", "swarmkit.worker"]
+    environment:
+      <<: *env
+      ROUTER_URL: http://router:9000
+      GUARDRAIL_URL: http://guardrail:8080
+      PROBE_URL: ${PROBE_URL:-https://api.ipify.org?format=json}
+      ROLE: worker
+    networks: [busnet]
+    mem_limit: 512m
+    cpus: 1.0
+    <<: *hardened
+
+  # ARTEX honeypot-generator: continuously grows the shared deception maze using the
+  # self-hosted DeepSeek on the H200 (unlimited tokens). busnet (redis bus) + egress (to
+  # reach the model at the VPC IP). Scale across nodes with --scale honeypotgen=N.
+  honeypotgen:
+    build: .
+    command: ["python", "-m", "swarmkit.honeypotgen"]
+    environment:
+      <<: *env
+      HP_MODEL_URL: ${HP_MODEL_URL:-http://10.48.0.107:8000/v1/chat/completions}
+      HP_MODEL_NAME: ${HP_MODEL_NAME:-cyber-reviewer}
+      HP_MODEL_KEY: ${HP_MODEL_KEY:-swarm-local}
+      HP_INTERVAL_S: ${HP_INTERVAL_S:-30}
+    networks: [busnet, egress]
+    mem_limit: 512m
+    cpus: 1.0
+    <<: *hardened

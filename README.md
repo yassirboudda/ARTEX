@@ -1166,12 +1166,30 @@ Operational security properties:
 
 This repository is the actively maintained community continuation of ARTEX, originally by [Autumn-27](https://github.com/Autumn-27). It diverges from the original with its own features and fixes, tracked in [CHANGELOG.md](CHANGELOG.md), under the same AGPL-3.0 license. The original repository is no longer public, so the link points to the author profile.
 
+This fork additionally carries the **Paris AI Cybersecurity Hackathon 2026** work (below). Upstream ARTEX source is unchanged; see [CREDITS.md](CREDITS.md).
+
+---
+
+## Hackathon 2026 enhancements (this fork)
+
+Built on top of ARTEX and the [Cairn](https://github.com/oritera/Cairn) agent kernel for the
+Paris AI Cybersecurity Hackathon (12 Dec 2026). All additive, under [`enhancements/`](enhancements/):
+
+- **[`tsecbench-cairn/`](enhancements/tsecbench-cairn/)** — a Cairn-kernel agent + adapter + runners for the **TSecBench** benchmark, with an honest build-and-rank [PLAYBOOK](enhancements/tsecbench-cairn/PLAYBOOK.md). *(Offensive — authorized sandbox only. No leaderboard row is claimed; see the playbook.)*
+- **[`swarm/`](enhancements/swarm/)** — the ARTEX/CAIRN swarm: shared-bus dedup, budget-capped model router, container isolation, SOC, and an **egress guardrail** that enforces scope server-side and refuses to start if it can reach the scoring infrastructure.
+- **[`defense-broker/`](enhancements/defense-broker/)** — the **authorization-broker** defense (default-deny `broker.authorize()` on every consequential op) + honeypot/canaries + SOC. This pattern carried a **99.27/100 arena defense** score.
+- **[`knowledge/hackathon-2026/`](knowledge/hackathon-2026/)** — 45 defensive review playbooks (authz, web-security hardening, evidence triage, agent/MCP harness review).
+
+Full overview: [`enhancements/README.md`](enhancements/README.md) · attribution: [`CREDITS.md`](CREDITS.md) · reading: [`REFERENCES.md`](REFERENCES.md).
+
 ---
 
 ## References and prior art
 
-- [Cairn](https://github.com/oritera/Cairn)
+- [Cairn](https://github.com/oritera/Cairn) — agent kernel, integrated in [`enhancements/tsecbench-cairn/`](enhancements/tsecbench-cairn/)
+- [Strix](https://github.com/usestrix/strix)
 - Approval-details UI inspired by [AegisHook](https://github.com/RuoJi6/AegisHook)
+- Full credits and reading: [CREDITS.md](CREDITS.md), [REFERENCES.md](REFERENCES.md)
 
 ---
 

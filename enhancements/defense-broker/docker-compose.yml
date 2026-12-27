@@ -1,0 +1,23 @@
+name: bank
+
+services:
+  bank:
+    build: .
+    command: ["python", "app.py"]
+    environment:
+      BANK_SECURE: ${BANK_SECURE:-0}   # 0 = vulnerable v1, 1 = broker-enforced v2
+      BANK_TEST: ${BANK_TEST:-0}       # 1 exposes /test/seed for the closed pentest loop
+      BANK_SEED_PATH: /tmp/bank_seed.json
+    # Publish on the node's PRIVATE ip only (reachable from the swarm over the VPC;
+    # NOT bound to the public IP). Host nft + a DOCKER-USER allow (bank-firewall.sh)
+    # restrict who can actually reach it.
+    ports:
+      - "${BANK_BIND:-127.0.0.1}:8000:8000"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
